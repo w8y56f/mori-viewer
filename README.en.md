@@ -10,7 +10,7 @@ Mori Viewer is a lightweight, native, single-window image viewer for macOS 14 or
 - Scroll or pinch to zoom, drag to pan, and double-click to switch between fitting the image and viewing it at actual size.
 - Press ⌘R to rotate the view, Return to rename the file, or ⌘Delete to move it to the Trash.
 - Images are sorted naturally by filename. Hidden files and subfolders are skipped. Reopen an image to refresh the folder listing.
-- Supports JPG, PNG, WebP, GIF, HEIC, HEIF, BMP, and TIFF. Animated and multi-page images show the first frame or page. Decoding is capped at 16,384 pixels on the longest side.
+- Open Settings → Formats & Associations to sort and filter supported extensions by column. Animated GIFs play automatically. Press Space to pause or resume. Multi-page images show the first page. ICO, ICNS and CUR use the largest image. SVG uses native vector drawing. PSD, EXR and camera RAW previews are capped at 4,096 pixels on the longest side. RAW compatibility depends on macOS and the camera model. Other raster images are capped at 16,384 pixels.
 
 ## Window and settings
 
@@ -25,3 +25,11 @@ With the Xcode toolchain, run `./build.sh`, then `open "build/Mori Viewer.app"`.
 Run `./install.sh` to build, install, and register the app at `/Applications/Mori Viewer.app`. Quit and reopen any running copy after installation. Run `bash test.sh` for the local smoke test, which creates temporary sample images and moves one sample to the Trash.
 
 Run `./package.sh` to build a universal DMG. See the [release workflow](.agents/skills/mori-viewer-release/SKILL.md) for packaging and release details.
+
+Hover over the title to see the path with ~ for your home folder. Press ⌘⌥C or click the copy button for the absolute path. Filter by rotation saving in Formats & Associations. Saving supports JPEG, standard BMP, single-frame PNG and HEIC, and single-page TIFF.
+
+Hover over a button for its shortcut or open Settings → Shortcuts for the full list. Zoom in with =, ⌘= or ⌘+, and out with - or ⌘-. Rotate clockwise with ⌘R, counterclockwise with ⌘⇧R, and save the rotation with ⌘S.
+
+By default, ⌘0 restores actual size. Use the toolbar to fit the image to the window. In Settings → Shortcuts, click a binding and press new keys, click × to clear it, or choose Restore Default Shortcuts to reset all bindings.
+
+An orange dot marks an unsaved rotation. Browse freely by default. When closing or quitting, review filenames and angles, double-click a name to return to it, or choose Save All, Discard Changes or Cancel. Retry processes only failed files. “Ask to save before switching images” is off by default and disabled with automatic saving. Renames take effect immediately.

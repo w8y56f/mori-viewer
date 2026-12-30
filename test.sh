@@ -35,6 +35,6 @@ confirm(9)
 precondition(viewer.current!.lastPathComponent == "10.png" && !FileManager.default.fileExists(atPath:dir.appendingPathComponent("3.png").path))
 print("PASS")
 SWIFT
-swiftc Canvas.swift WindowSizing.swift Settings.swift Navigation.swift "$tmp/main.swift" -o "$tmp/test"
+swiftc Canvas.swift WindowSizing.swift Settings.swift Updates.swift Shortcuts.swift Formats.swift Navigation.swift RotationSave.swift GIFPlayback.swift "$tmp/main.swift" -o "$tmp/test"
 "$tmp/test" "$tmp"
 rm -rf "$tmp"

@@ -1,6 +1,10 @@
 import SwiftUI
 
 struct ViewerSettings: View {
+  @AppStorage("viewerLanguage") private var language = "system"
+  @AppStorage("viewerScheme") private var scheme = "system"
+  @AppStorage("askBeforeSwitching") private var askBeforeSwitching = false
+  @AppStorage("rotationSaveMode") private var rotationSaveMode = "confirm"
   @AppStorage("loopImages") private var loopImages = true
   @AppStorage("skipReveal") private var skipReveal = false
   @AppStorage("hideResolution") private var hideResolution = false
@@ -9,6 +13,26 @@ struct ViewerSettings: View {
   var body: some View {
     TabView {
       Form {
+        Section {
+          Picker(t("语言", "Language"), selection: $language) {
+            Text(t("跟随系统", "System")).tag("system")
+            Text("简体中文").tag("zh-Hans")
+            Text("English").tag("en")
+          }
+          Picker(t("外观", "Scheme"), selection: $scheme) {
+            Text(t("跟随系统", "System")).tag("system")
+            Text(t("深色", "Dark")).tag("dark")
+            Text(t("浅色", "Light")).tag("light")
+          }
+        }
+        Section(t("保存", "Saving")) {
+          Picker(t("旋转保存方式", "Rotation saving"), selection: $rotationSaveMode) {
+            Text(t("总是自动保存", "Always Save Automatically")).tag("automatic")
+            Text(t("需要确认", "Require Confirmation")).tag("confirm")
+          }
+          Toggle(t("切换图片前询问是否保存", "Ask to save before switching images"), isOn: $askBeforeSwitching)
+            .disabled(rotationSaveMode == "automatic")
+        }
         Section(t("查看图片", "Viewing")) {
           Toggle(t("循环浏览图片", "Loop through images"), isOn: $loopImages)
           Toggle(t("在标题栏右侧显示图片分辨率", "Show image dimensions in the title bar"),
@@ -18,21 +42,21 @@ struct ViewerSettings: View {
         }
       }.formStyle(.grouped)
         .tabItem { Label(t("通用", "General"), systemImage: "gearshape") }
+      FormatTable().id(language).tabItem { Label(t("图片格式和关联", "Formats & Associations"), systemImage: "tablecells") }
+      ShortcutList().tabItem { Label(t("快捷键", "Shortcuts"), systemImage: "keyboard") }
       VStack(spacing: 10) {
         Image(nsImage: NSApp.applicationIconImage).resizable().frame(width: 80, height: 80)
         Text("Mori Viewer").font(.title2.bold())
         Text(version).textSelection(.enabled)
         Text("Powered by Stone Wang").foregroundStyle(.secondary)
-        if let path = info["ProjectURL"] as? String, let url = URL(string: path) {
-          Link(t("GitHub 项目", "GitHub Project"), destination: url)
-          Link(t("查看发布版本", "View Releases"), destination: url.appendingPathComponent("releases"))
-            .buttonStyle(.bordered)
-        } else {
-          Link(t("作者的 GitHub", "Author on GitHub"), destination: URL(string:"https://github.com/w8y56f")!)
-        }
+        Link(t("GitHub 项目", "GitHub Project"), destination: ViewerRelease.project)
+        Divider().frame(width: 400)
+        UpdateCheck()
       }.frame(maxWidth: .infinity, maxHeight: .infinity)
         .tabItem { Label(t("关于", "About"), systemImage: "info.circle") }
-    }.padding(18).frame(width: 500, height: 330)
+    }
+    .environment(\.locale, language == "system" ? .autoupdatingCurrent : Locale(identifier: language))
+    .padding(18).frame(width: 790, height: 510)
   }
 
   private var version: String {
