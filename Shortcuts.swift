@@ -12,7 +12,8 @@ enum ViewerShortcut {
       t("第一张", "First image"), t("最后一张", "Last image"),
       t("暂停或继续播放 GIF", "Pause or resume GIF playback"),
       t("退出全屏", "Exit full screen"),
-      t("关闭当前窗口", "Close window"), t("退出 Mori Viewer", "Quit Mori Viewer"), t("复制文件", "Copy file"),
+      t("关闭当前窗口", "Close window"), t("退出 ", "Quit ") + Edition.current.name, t("复制文件", "Copy file"),
+      t("显示或隐藏图片信息", "Toggle image info"),
     ]
   }
 
@@ -57,9 +58,31 @@ struct ShortcutKey: Codable, Equatable {
   }
 }
 
+enum NavigationMode: String, CaseIterable {
+  case horizontal, vertical, both
+
+  var title: String {
+    switch self {
+    case .horizontal: return t("左右方向键", "Left and right arrows")
+    case .vertical: return t("上下方向键", "Up and down arrows")
+    case .both: return t("左右及上下方向键", "All four arrow keys")
+    }
+  }
+
+  func keys(previous: Bool) -> [ShortcutKey] {
+    let horizontal = ShortcutKey(previous ? "\u{f702}" : "\u{f703}")
+    let vertical = ShortcutKey(previous ? "\u{f700}" : "\u{f701}")
+    switch self {
+    case .horizontal: return [horizontal]
+    case .vertical: return [vertical]
+    case .both: return [horizontal, vertical]
+    }
+  }
+}
+
 final class ShortcutStore: ObservableObject {
   static let shared = ShortcutStore()
-  static let order = [0, 5, 6, 15, 16, 3, 1, 2, 4, 7, 13, 12, 21, 14, 17, 8, 9, 10, 11, 18, 19, 20]
+  static let order = [0, 5, 6, 15, 16, 3, 1, 2, 4, 7, 13, 12, 21, 14, 22, 17, 8, 9, 10, 11, 18, 19, 20]
   static let defaults: [Int: [ShortcutKey]] = [
     0: [.init("o", .command)], 1: [.init("-"), .init("-", .command)],
     2: [.init("0", .command)], 3: [.init("="), .init("=", .command), .init("=", [.command,.shift])],
@@ -68,9 +91,11 @@ final class ShortcutStore: ObservableObject {
     12: [.init("s", .command)], 13: [.init("r", [.command,.shift])],
     14: [.init("c", [.command,.option])], 15: [.init("\u{f729}")], 16: [.init("\u{f72b}")],
     17: [.init(" ")], 18: [.init("\u{1b}")], 19: [.init("w", .command)], 20: [.init("q", .command)],
-    21: [.init("c", .command)]
+    21: [.init("c", .command)], 22: [.init("i", .command)]
   ]
   private let storageKey = "viewerShortcuts.v1"
+  @Published private(set) var mode = NavigationMode(rawValue:
+    UserDefaults.standard.string(forKey: "navigationMode") ?? "") ?? .horizontal
   @Published private(set) var bindings = defaults
   @Published var recording: Int?
   var slot = 0
@@ -81,6 +106,9 @@ final class ShortcutStore: ObservableObject {
     if let data = UserDefaults.standard.data(forKey: storageKey),
        let saved = try? JSONDecoder().decode([Int:[ShortcutKey]].self, from: data) {
       bindings.merge(saved) { _, custom in custom }
+      if saved[22] == nil && saved.values.contains(where: { $0.contains(ShortcutKey("i", .command)) }) {
+        bindings[22] = []
+      }
       if saved[21] == nil && saved.values.contains(where: { $0.contains(ShortcutKey("c", .command)) }) {
         bindings[21] = []
       }
@@ -114,13 +142,34 @@ final class ShortcutStore: ObservableObject {
     persist()
   }
 
+  func selectMode(_ selection: NavigationMode) -> String? {
+    let arrows = NavigationMode.both.keys(previous: true) + NavigationMode.both.keys(previous: false)
+    var updated = bindings
+    for tag in [5, 6] {
+      let required = selection.keys(previous: tag == 5)
+      for key in required {
+        if let other = action(for: key), other != 5 && other != 6 {
+          return key.display + t(" 已用于「", " is assigned to “") + ViewerShortcut.labels[other]
+            + t("」。请先在快捷键中更改该绑定。", "”. Change it in Shortcuts first.")
+        }
+      }
+      updated[tag] = required + (bindings[tag] ?? []).filter { !arrows.contains($0) }
+    }
+    bindings = updated
+    mode = selection
+    persist()
+    return nil
+  }
+
   func reset() {
+    mode = .horizontal
     bindings = Self.defaults
     persist()
   }
 
   private func persist() {
     finish()
+    UserDefaults.standard.set(mode.rawValue, forKey: "navigationMode")
     UserDefaults.standard.set(try? JSONEncoder().encode(bindings), forKey: storageKey)
     changed?()
   }
@@ -139,7 +188,7 @@ struct ShortcutList: View {
             HStack {
               Text(ViewerShortcut.labels[tag])
               Spacer()
-              ForEach(0..<max(1, ShortcutStore.defaults[tag]?.count ?? 0), id: \.self) { index in
+              ForEach(0..<max(keys.count, 1, ShortcutStore.defaults[tag]?.count ?? 0), id: \.self) { index in
                 let active = store.recording == tag && store.slot == index
                 Button {
                   store.finish()
@@ -175,7 +224,7 @@ struct ShortcutList: View {
           Button(t("取消", "Cancel"), role: .cancel) {}
           Button(t("恢复默认", "Restore Defaults"), role: .destructive) { store.reset() }
         } message: {
-          Text(t("所有自定义快捷键都将被清除。", "All custom shortcuts will be removed."))
+          Text(t("所有自定义快捷键都将被清除，导航方向将恢复为左右方向键。", "All custom shortcuts will be removed and navigation will return to left and right arrows."))
         }
       }.padding(12)
     }.onDisappear { store.finish() }

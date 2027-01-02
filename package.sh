@@ -1,13 +1,14 @@
 #!/bin/bash
 set -eu
 cd "$(dirname "$0")"
-./build.sh --universal
+./build.sh release --universal
 version=$(plutil -extract CFBundleShortVersionString raw Info.plist)
 dmg="build/MoriViewer-$version-universal.dmg"
 stage=$(mktemp -d)
 mkdir "$stage/files" "$stage/mount"
 trap 'if mount | grep -Fq " on $stage/mount "; then hdiutil detach "$stage/mount" || exit 1; fi; rm -rf "$stage"' EXIT
 verify() {
+  [[ $(plutil -extract CFBundleIdentifier raw "$1/Contents/Info.plist") == com.stone.mori-viewer ]]
   codesign --verify --strict "$1"
   lipo "$1/Contents/MacOS/MoriViewer" -verify_arch arm64 x86_64
 }

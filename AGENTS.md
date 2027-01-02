@@ -1,1 +1,1 @@
-修改应用代码后运行 ./install.sh 构建、安装并验证 /Applications/Mori Viewer.app，保持 Bundle ID 和安装路径稳定。不要更改默认文件关联，不要强制退出运行中的应用。需要 Computer Use 或手工操作界面的测试由用户完成，开发时使用命令行验证。
+日常修改后运行 ./install.sh，构建并验证 /Applications/Mori Viewer Dev.app（com.stone.mori-viewer.dev）。正式版 /Applications/Mori Viewer.app（com.stone.mori-viewer）仅在发布或用户明确要求时更新。文件关联由用户主动切换。不要强制退出应用。开发时使用命令行验证，界面测试由用户完成。

@@ -1,4 +1,11 @@
+import SwiftUI
 import Cocoa
+
+enum Edition {
+  case release, dev
+  static let current: Edition = Bundle.main.bundleIdentifier == "com.stone.mori-viewer.dev" ? .dev : .release
+  var name: String { self == .dev ? "Mori Viewer Dev" : "Mori Viewer" }
+}
 
 var chinese: Bool {
   switch UserDefaults.standard.string(forKey: "viewerLanguage") {
@@ -160,12 +167,70 @@ class Viewer: NSObject, NSApplicationDelegate, NSWindowDelegate {
     styleMask: [.titled, .resizable, .closable, .miniaturizable], backing: .buffered, defer: false)
   let canvas = Canvas()
   let bar = NSStackView()
+  private let infoButton = NSButton(frame: .zero)
+  let inspector = NSHostingView(rootView: ImageInspector())
+  private var inspectorWidth: NSLayoutConstraint!
+  private var toolWidths: [NSLayoutConstraint] = []
+  private var metadata: ImageMetadata?
+  private let metadataQueue = DispatchQueue(label: "viewer.metadata", qos: .userInitiated)
+  private var metadataJob: DispatchWorkItem?
+
+  private func layoutInspector() {
+    guard let inspectorWidth, let width = window.contentView?.bounds.width else { return }
+    inspectorWidth.constant = inspector.isHidden ? 0 : min(260, max(200, width * 0.34))
+    let navigationWidth: CGFloat = ShortcutStore.shared.mode == .both ? 46 : 28
+    // Allow room on both sides of the centered stack for the inspector toggle.
+    let compact = width < 570
+    bar.spacing = compact ? 1 : 3
+    if buttons.count > 9 {
+      for i in [4, 6, 9] { bar.setCustomSpacing(compact ? 4 : 8, after: buttons[i]) }
+    }
+    let gaps: CGFloat = compact ? 24 : 60
+    let ordinaryWidth = min(28, floor((width - 92 - 56 - gaps - 2 * navigationWidth) / 13))
+    for constraint in toolWidths {
+      let tag = (constraint.firstItem as? NSButton)?.tag
+      constraint.constant = tag == 5 || tag == 6 ? navigationWidth : ordinaryWidth
+    }
+  }
+
+  private func renderInspector() {
+    guard !inspector.isHidden else { return }
+    inspector.rootView = ImageInspector(url: current, metadata: metadata, dimensions: dimensions) {
+      [weak self] in self?.act(22)
+    }
+  }
+
+  private func reloadInspector() {
+    metadataJob?.cancel()
+    metadata = nil
+    renderInspector()
+    guard !inspector.isHidden, let url = current else { return }
+    let id = generation
+    let job = DispatchWorkItem { [weak self] in
+      let info = ImageMetadata(url: url)
+      DispatchQueue.main.async {
+        guard let self, self.generation == id, !self.inspector.isHidden else { return }
+        self.metadata = info
+        self.renderInspector()
+      }
+    }
+    metadataJob = job
+    metadataQueue.async(execute: job)
+  }
+
+  private func setInspector(_ visible: Bool) {
+    inspector.isHidden = !visible
+    infoButton.contentTintColor = visible ? .systemBlue : .secondaryLabelColor
+    layoutInspector()
+    reloadInspector()
+  }
+
   private let zoomPercentage = ZoomPercentageButton(frame: .zero)
   let cache = NSCache<NSURL, NSImage>()
   let queue = OperationQueue()
   var buttons = [NSButton]()
   private var titleContainer: TitlebarLabelContainer?
-  private let fileTitle = NSTextField(labelWithString: "Mori Viewer")
+  private let fileTitle = NSTextField(labelWithString: Edition.current.name)
 
   @objc private func renameFromTitle() {
     guard current != nil, NSApp.modalWindow == nil else { return }
@@ -444,15 +509,18 @@ class Viewer: NSObject, NSApplicationDelegate, NSWindowDelegate {
     let items = [
       (Self.copyFileTag, t("复制文件", "Copy File")),
       (14, t("复制路径", "Copy Path")),
+      (22, inspector.isHidden ? t("查看图片元数据", "Show Image Metadata") : t("隐藏图片元数据", "Hide Image Metadata")),
       (8, t("重命名…", "Rename…")),
       (9, t("移到废纸篓…", "Move to Trash…")),
+      (11, t("设置…", "Settings…")),
     ]
     for (tag, title) in items {
-      if tag == 8 { menu.addItem(.separator()) }
+      if [22, 8, 11].contains(tag) { menu.addItem(.separator()) }
       let item = menu.addItem(withTitle: title, action: #selector(handleImageMenu(_:)), keyEquivalent: "")
       item.tag = tag
       item.target = self
-      item.isEnabled = tag == Self.copyFileTag || buttons[tag].isEnabled
+      bind(item, tag)
+      item.isEnabled = tag == 22 || buttons.first(where: { $0.tag == tag })?.isEnabled == true
     }
     return menu
   }
@@ -498,12 +566,13 @@ class Viewer: NSObject, NSApplicationDelegate, NSWindowDelegate {
     canvas.needsDisplay = true
   }
 
+  private func bind(_ item: NSMenuItem, _ tag: Int) {
+    let binding = ShortcutStore.shared.bindings[tag]?.first
+    item.keyEquivalent = binding?.key ?? ""
+    item.keyEquivalentModifierMask = binding?.flags ?? []
+  }
+
   private func configureMenu() {
-    func bind(_ item: NSMenuItem, _ tag: Int) {
-      let binding = ShortcutStore.shared.bindings[tag]?.first
-      item.keyEquivalent = binding?.key ?? ""
-      item.keyEquivalentModifierMask = binding?.flags ?? []
-    }
     let main = NSMenu()
     let menu = NSMenu()
     main.addItem(withTitle: "", action: nil, keyEquivalent: "").submenu = menu
@@ -513,7 +582,7 @@ class Viewer: NSObject, NSApplicationDelegate, NSWindowDelegate {
     bind(settings, 11)
     menu.addItem(.separator())
     bind(menu.addItem(
-      withTitle: t("退出 Mori Viewer", "Quit Mori Viewer"),
+      withTitle: t("退出 ", "Quit ") + Edition.current.name,
       action: #selector(NSApplication.terminate(_:)), keyEquivalent: ""), 20)
     bind(menu.addItem(withTitle: t("关闭窗口", "Close Window"), action: #selector(NSWindow.performClose(_:)), keyEquivalent: ""), 19)
     let edit = NSMenu(title: t("编辑", "Edit"))
@@ -525,6 +594,48 @@ class Viewer: NSObject, NSApplicationDelegate, NSWindowDelegate {
       edit.addItem(withTitle: name, action: NSSelectorFromString(sel), keyEquivalent: key)
     }
     NSApp.mainMenu = main
+  }
+
+  private static func capsule(previous: Bool) -> NSImage {
+    let image = NSImage(size: NSSize(width: 44, height: 24), flipped: false) { bounds in
+      NSColor.black.setFill()
+      NSBezierPath(roundedRect: bounds, xRadius: 12, yRadius: 12).fill()
+      guard let context = NSGraphicsContext.current?.cgContext else { return false }
+      context.saveGState()
+      defer { context.restoreGState() }
+      if !previous {
+        context.translateBy(x: 44, y: 24)
+        context.rotate(by: .pi)
+      }
+      context.setBlendMode(.clear)
+      context.setLineWidth(2.3)
+      context.setLineCap(.round)
+      context.setLineJoin(.round)
+      context.addLines(between: [CGPoint(x: 15, y: 17), CGPoint(x: 10, y: 12), CGPoint(x: 15, y: 7)])
+      context.addLines(between: [CGPoint(x: 24, y: 10), CGPoint(x: 29, y: 15), CGPoint(x: 34, y: 10)])
+      context.strokePath()
+      return true
+    }
+    image.isTemplate = true
+    return image
+  }
+
+  private func refreshNavigation() {
+    let mode = ShortcutStore.shared.mode
+    for tag in [5, 6] {
+      let previous = tag == 5
+      let button = buttons[tag]
+      button.imagePosition = .imageOnly
+      if mode == .both {
+        button.symbolConfiguration = nil
+        button.image = Self.capsule(previous: previous)
+      } else {
+        let axis = mode == .horizontal ? (previous ? "left" : "right") : (previous ? "up" : "down")
+        button.image = NSImage(systemSymbolName: "chevron." + axis + ".circle.fill", accessibilityDescription: nil)
+        button.symbolConfiguration = .init(pointSize: 24, weight: .medium)
+      }
+    }
+    layoutInspector()
   }
 
   private static let floppyIcon: NSImage = {
@@ -571,7 +682,9 @@ class Viewer: NSObject, NSApplicationDelegate, NSWindowDelegate {
     configureMenu()
     preferences.title = t("设置", "Settings")
     let tips = buttonTips
-    for button in buttons + sideArrows {
+    refreshNavigation()
+    renderInspector()
+    for button in buttons + sideArrows + [infoButton] {
       button.toolTip = tips[button.tag]
       button.setAccessibilityLabel(tips[button.tag])
     }
@@ -588,6 +701,8 @@ class Viewer: NSObject, NSApplicationDelegate, NSWindowDelegate {
   }
 
   @objc private func defaultsChanged(_ note: Notification) {
+    canvas.rememberZoom = UserDefaults.standard.object(forKey: "rememberZoom") as? Bool ?? true
+    if ready { updateBlankNavigation() }
     let newScheme = UserDefaults.standard.string(forKey: "viewerScheme") ?? "system"
     if newScheme != scheme {
       scheme = newScheme
@@ -632,7 +747,7 @@ class Viewer: NSObject, NSApplicationDelegate, NSWindowDelegate {
       window.setFrame(NSRect(origin: screen.visibleFrame.origin, size: size), display: false)
       window.center()
     }
-    window.title = "Mori Viewer"
+    window.title = Edition.current.name
     window.titleVisibility = .hidden
     let titlebarHeight = window.frame.height - window.contentRect(forFrameRect: window.frame).height
     fileTitle.font = .systemFont(ofSize: NSFont.systemFontSize, weight: .semibold)
@@ -654,14 +769,31 @@ class Viewer: NSObject, NSApplicationDelegate, NSWindowDelegate {
     NotificationCenter.default.addObserver(self, selector: #selector(defaultsChanged(_:)),
       name: UserDefaults.didChangeNotification, object: UserDefaults.standard)
     let root = window.contentView!
-    for v in [canvas, bar] as [NSView] {
+    inspector.sizingOptions = []
+    inspectorWidth = inspector.widthAnchor.constraint(equalToConstant: 0)
+    infoButton.image = NSImage(systemSymbolName: "info.circle", accessibilityDescription: ViewerShortcut.labels[22])
+    infoButton.isBordered = false
+    infoButton.tag = 22
+    infoButton.toolTip = buttonTips[22]
+    infoButton.target = self
+    infoButton.action = #selector(click)
+    infoButton.symbolConfiguration = .init(pointSize: 16, weight: .regular)
+    for v in [canvas, bar, inspector, infoButton] as [NSView] {
       v.translatesAutoresizingMaskIntoConstraints = false
       root.addSubview(v)
     }
     NSLayoutConstraint.activate([
       canvas.topAnchor.constraint(equalTo: root.topAnchor),
       canvas.leadingAnchor.constraint(equalTo: root.leadingAnchor),
-      canvas.trailingAnchor.constraint(equalTo: root.trailingAnchor),
+      canvas.trailingAnchor.constraint(equalTo: inspector.leadingAnchor),
+      inspectorWidth,
+      inspector.topAnchor.constraint(equalTo: canvas.topAnchor),
+      inspector.bottomAnchor.constraint(equalTo: canvas.bottomAnchor),
+      inspector.trailingAnchor.constraint(equalTo: root.trailingAnchor),
+      infoButton.widthAnchor.constraint(equalToConstant: 28),
+      infoButton.heightAnchor.constraint(equalToConstant: 28),
+      infoButton.trailingAnchor.constraint(equalTo: root.trailingAnchor, constant: -10),
+      infoButton.centerYAnchor.constraint(equalTo: bar.centerYAnchor),
       canvas.bottomAnchor.constraint(equalTo: bar.topAnchor),
       bar.bottomAnchor.constraint(equalTo: root.bottomAnchor),
       bar.heightAnchor.constraint(equalToConstant: 52),
@@ -670,6 +802,8 @@ class Viewer: NSObject, NSApplicationDelegate, NSWindowDelegate {
     for (tag, symbol, label) in [
       (5, "chevron.left", t("上一张", "Previous Image")),
       (6, "chevron.right", t("下一张", "Next Image")),
+      (5, "chevron.up", t("上一张", "Previous Image")),
+      (6, "chevron.down", t("下一张", "Next Image")),
     ] {
       let arrow = NSButton(title: "", target: self, action: #selector(click))
       arrow.tag = tag
@@ -688,11 +822,17 @@ class Viewer: NSObject, NSApplicationDelegate, NSWindowDelegate {
       NSLayoutConstraint.activate([
         arrow.widthAnchor.constraint(equalToConstant: 44),
         arrow.heightAnchor.constraint(equalToConstant: 44),
-        arrow.centerYAnchor.constraint(equalTo: canvas.centerYAnchor),
-        tag == 5
-          ? arrow.leadingAnchor.constraint(equalTo: canvas.leadingAnchor, constant: 16)
-          : arrow.trailingAnchor.constraint(equalTo: canvas.trailingAnchor, constant: -16),
       ])
+      let vertical = symbol == "chevron.up" || symbol == "chevron.down"
+      if vertical {
+        arrow.centerXAnchor.constraint(equalTo: canvas.centerXAnchor).isActive = true
+        (tag == 5 ? arrow.topAnchor.constraint(equalTo: canvas.topAnchor, constant: 16)
+                  : arrow.bottomAnchor.constraint(equalTo: canvas.bottomAnchor, constant: -16)).isActive = true
+      } else {
+        arrow.centerYAnchor.constraint(equalTo: canvas.centerYAnchor).isActive = true
+        (tag == 5 ? arrow.leadingAnchor.constraint(equalTo: canvas.leadingAnchor, constant: 16)
+                  : arrow.trailingAnchor.constraint(equalTo: canvas.trailingAnchor, constant: -16)).isActive = true
+      }
       sideArrows.append(arrow)
     }
     notice.isHidden = true
@@ -741,13 +881,36 @@ class Viewer: NSObject, NSApplicationDelegate, NSWindowDelegate {
         b.symbolConfiguration = .init(pointSize: 24, weight: .medium)
         b.contentTintColor = .systemGreen
       }
-      b.widthAnchor.constraint(equalToConstant: i == 2 ? 56 : 28).isActive = true
+      let width = b.widthAnchor.constraint(equalToConstant: i == 2 ? 56 : 28)
+      width.isActive = true
+      if i != 2 { toolWidths.append(width) }
       buttons.append(b)
       if i == 12 { bar.insertArrangedSubview(b, at: 8) }
       else if i == 13 { bar.insertArrangedSubview(b, at: 7) }
       else if tag == Self.copyFileTag { bar.insertArrangedSubview(b, at: bar.arrangedSubviews.count - 1) }
       else { bar.addArrangedSubview(b) }
       if [4, 6, 9].contains(i) { bar.setCustomSpacing(8, after: b) }
+    }
+    canvas.rememberZoom = UserDefaults.standard.object(forKey: "rememberZoom") as? Bool ?? true
+    canvas.wantsLayer = true
+    canvas.layer?.masksToBounds = true
+    canvas.onHover = { [weak self] edge in
+      guard let self else { return }
+      for (index, arrow) in self.sideArrows.enumerated() {
+        let active = index == edge?.rawValue
+        arrow.layer?.backgroundColor = (active ? NSColor.systemGreen : NSColor.black)
+          .withAlphaComponent(active ? 0.85 : 0.6).cgColor
+      }
+    }
+    canvas.onNavigate = { [weak self] edge in
+      guard let self else { return }
+      if !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion {
+        let press = CAKeyframeAnimation(keyPath: "transform.scale")
+        press.values = [1, 0.88, 1]
+        press.duration = 0.18
+        self.sideArrows[edge.rawValue].layer?.add(press, forKey: "press")
+      }
+      self.navigate(edge.step, repeating: false)
     }
     canvas.changed = { [weak self] in self?.update() }
     canvas.message = openHint
@@ -761,7 +924,13 @@ class Viewer: NSObject, NSApplicationDelegate, NSWindowDelegate {
         if !e.isARepeat, let key = ShortcutKey(e) { store.assign(key, to: tag) }
         return nil
       }
-      guard self.window.isKeyWindow, !(self.window.firstResponder is NSTextView),
+      guard self.window.isKeyWindow else { return e }
+      if let text = self.window.firstResponder as? NSTextView, text.isDescendant(of: self.inspector),
+         ShortcutKey(e) == ShortcutKey("c", .command), text.selectedRange().length > 0 {
+        text.copy(nil)
+        return nil
+      }
+      guard (self.window.firstResponder as? NSTextView)?.isEditable != true,
             let key = ShortcutKey(e), let tag = store.action(for: key) else { return e }
       if e.isARepeat && ![1, 3, 5, 6].contains(tag) { return nil }
       switch tag {
@@ -783,6 +952,8 @@ class Viewer: NSObject, NSApplicationDelegate, NSWindowDelegate {
       return nil
     }
     ShortcutStore.shared.changed = { [weak self] in self?.refreshLanguage() }
+    refreshNavigation()
+    setInspector(UserDefaults.standard.bool(forKey: "showInspector"))
     ready = true
     update()
     if let pending { load(pending) }
@@ -800,9 +971,9 @@ class Viewer: NSObject, NSApplicationDelegate, NSWindowDelegate {
       pending = u
     }
   }
-  func windowDidResize(_ notification: Notification) { resizeTitle() }
-  func windowDidEnterFullScreen(_ notification: Notification) { resizeTitle() }
-  func windowDidExitFullScreen(_ notification: Notification) { resizeTitle() }
+  func windowDidResize(_ notification: Notification) { layoutInspector(); resizeTitle() }
+  func windowDidEnterFullScreen(_ notification: Notification) { layoutInspector(); resizeTitle() }
+  func windowDidExitFullScreen(_ notification: Notification) { layoutInspector(); resizeTitle() }
 
   func windowDidEndLiveResize(_ notification: Notification) {
     guard !window.styleMask.contains(.fullScreen) else { return }
@@ -830,6 +1001,16 @@ class Viewer: NSObject, NSApplicationDelegate, NSWindowDelegate {
     if !UserDefaults.standard.bool(forKey: "skipReveal"), let current { NSWorkspace.shared.activateFileViewerSelecting([current]) }
   }
   func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { true }
+  private func updateBlankNavigation() {
+    var edges = Set<Canvas.Edge>()
+    if UserDefaults.standard.bool(forKey: "blankNavigation") {
+      for (index, arrow) in sideArrows.enumerated() where !arrow.isHidden && arrow.isEnabled {
+        if let edge = Canvas.Edge(rawValue: index) { edges.insert(edge) }
+      }
+    }
+    canvas.availableEdges = edges
+  }
+
   func update() {
     for b in buttons where b !== zoomPercentage { b.isEnabled = b.tag == 0 || b.tag >= 10 || current != nil }
     buttons[5].isEnabled = index > 0 || (looping && files.count > 1)
@@ -852,17 +1033,20 @@ class Viewer: NSObject, NSApplicationDelegate, NSWindowDelegate {
     } else {
       save.toolTip = buttonTips[12]
     }
-    for arrow in sideArrows {
-      arrow.isHidden = files.count < 2
+    let mode = ShortcutStore.shared.mode
+    for (index, arrow) in sideArrows.enumerated() {
+      let axis: NavigationMode = index < 2 ? .horizontal : .vertical
+      arrow.isHidden = files.count < 2 || (mode != .both && mode != axis)
       arrow.isEnabled = buttons[arrow.tag].isEnabled
       arrow.alphaValue = arrow.isEnabled ? 1 : 0.38
     }
+    updateBlankNavigation()
     zoomPercentage.display(canvas.hasImage ? canvas.scale : nil)
     if let current {
       window.title = "\(current.lastPathComponent)    ·    \(index+1) / \(files.count)"
       fileTitle.toolTip = (current.path as NSString).abbreviatingWithTildeInPath
     } else {
-      window.title = "Mori Viewer"
+      window.title = Edition.current.name
       fileTitle.toolTip = nil
     }
     let name = current?.lastPathComponent ?? window.title
@@ -933,6 +1117,7 @@ class Viewer: NSObject, NSApplicationDelegate, NSWindowDelegate {
     let id = generation
     window.subtitle = ""
     dimensions = ""
+    reloadInspector()
     refreshResolution()
     loadingImage = true
     displayedVersion = nil
@@ -941,7 +1126,7 @@ class Viewer: NSObject, NSApplicationDelegate, NSWindowDelegate {
     canvas.bitmap = cache.object(forKey: u as NSURL)?.cgImage(
       forProposedRect: nil, context: nil, hints: nil)
     canvas.message = t("加载中…", "Loading…")
-    canvas.reset()
+    canvas.beginLoading(u)
     queue.addOperation {
       let version = PendingRotation.supports(u) ? try? ImageFileVersion(u) : nil
       let animation = GIFPlayback(u)
@@ -956,6 +1141,7 @@ class Viewer: NSObject, NSApplicationDelegate, NSWindowDelegate {
       DispatchQueue.main.async {
         guard self.generation == id else { return }
         self.dimensions = b == nil && vector == nil ? "" : label
+        self.renderInspector()
         self.canvas.vector = vector
         self.refreshResolution()
         self.loadingImage = false
@@ -966,13 +1152,19 @@ class Viewer: NSObject, NSApplicationDelegate, NSWindowDelegate {
           animation?.start(on: self.canvas)
         }
         self.canvas.message = t("无法显示此图片", "Cannot display image")
-        self.canvas.refresh()
+        self.canvas.finishLoading()
       }
     }
     preload()
   }
   @objc func click(_ b: NSButton) { act(b.tag) }
   func act(_ n: Int) {
+    if n == 22 {
+      let visible = inspector.isHidden
+      setInspector(visible)
+      UserDefaults.standard.set(visible, forKey: "showInspector")
+      return
+    }
     if n == Self.copyFileTag {
       copyCurrentImage(asFile: true)
       return
@@ -1029,10 +1221,12 @@ class Viewer: NSObject, NSApplicationDelegate, NSWindowDelegate {
             name + "." + u.pathExtension)
           if dest.path == u.path { return }
           try FileManager.default.moveItem(at: u, to: dest)
+          canvas.moveViewport(from: u, to: dest)
           pendingRotations[dest] = pendingRotations.removeValue(forKey: u)
           openImage(dest)
         } else {
           try FileManager.default.trashItem(at: u, resultingItemURL: nil)
+          canvas.moveViewport(from: u, to: nil)
           pendingRotations.removeValue(forKey: u)
           scanID += 1
           files.remove(at: index)

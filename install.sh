@@ -1,12 +1,14 @@
 #!/bin/bash
 set -eu
 cd "$(dirname "$0")"
-src="build/Mori Viewer.app"
-dest="/Applications/Mori Viewer.app"
+source ./variant.sh
+src="$app"
+dest="/Applications/$name.app"
 if [[ -e "$dest" || -L "$dest" ]]; then
-  [[ ! -L "$dest" && "$(plutil -extract CFBundleIdentifier raw "$dest/Contents/Info.plist")" == com.stone.mori-viewer ]] || { echo "同名应用不匹配，停止安装"; exit 1; }
+  [[ ! -L "$dest" && "$(plutil -extract CFBundleIdentifier raw "$dest/Contents/Info.plist")" == "$identifier" ]] || { echo "同名应用不匹配，停止安装"; exit 1; }
 fi
-./build.sh
+./build.sh "$variant"
+[[ $(plutil -extract CFBundleIdentifier raw "$src/Contents/Info.plist") == "$identifier" ]]
 codesign --verify --strict "$src"
 stage=$(mktemp -d /Applications/.mori-viewer.XXXXXXXX)
 mv "$src" "$stage/new.app"
